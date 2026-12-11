@@ -4,13 +4,16 @@
 
 static PyObject *map_cache_preload_py(PyObject *self __attribute__((unused)), PyObject *args, PyObject *kwargs);
 static PyObject *map_cache_release_py(PyObject *self __attribute__((unused)), PyObject *args, PyObject *kwargs);
+static PyObject *write_navigation_sidecar_py(PyObject *self __attribute__((unused)), PyObject *args, PyObject *kwargs);
 
 // clang-format off
 #define MY_METHODS \
     {"map_cache_preload", (PyCFunction) map_cache_preload_py, METH_VARARGS | METH_KEYWORDS, \
      "Build and retain configured map geometry for forked workers."}, \
     {"map_cache_release", (PyCFunction) map_cache_release_py, METH_VARARGS | METH_KEYWORDS, \
-     "Release map geometry retained for forked workers."}
+     "Release map geometry retained for forked workers."}, \
+    {"write_navigation_sidecar", (PyCFunction) write_navigation_sidecar_py, METH_VARARGS | METH_KEYWORDS, \
+     "Write <map>.znavi: the map's navigation with the logged agents' goals. Returns the goal count."}
 // clang-format on
 
 #include "../env_binding.h"
@@ -396,6 +399,75 @@ static PyObject *my_shared(PyObject *self, PyObject *args, PyObject *kwargs) {
     return Py_BuildValue("(NNii)", resized_agent_offsets, resized_map_ids, env_count, maps_consumed);
 }
 
+// Navigation build settings (shared by env init, the map cache preload and the sidecar writer). 0 on success.
+static int unpack_navigation_build_args(PyObject *kwargs, Drive *config) {
+    config->navigation_enabled = (int) unpack(kwargs, "navigation_enabled");
+    config->navigation_max_goals = (int) unpack(kwargs, "navigation_max_goals");
+    config->navigation_feasibility_bonus_m = (float) unpack(kwargs, "navigation_feasibility_bonus_m");
+    config->navigation_use_sidecar = (int) unpack(kwargs, "navigation_use_sidecar");
+    if (PyErr_Occurred()) {
+        return -1;
+    }
+    if (config->navigation_enabled < 0 || config->navigation_enabled > 1 || config->navigation_use_sidecar < 0
+        || config->navigation_use_sidecar > 1 || config->navigation_max_goals < 1
+        || !isfinite(config->navigation_feasibility_bonus_m) || config->navigation_feasibility_bonus_m < 0.0f) {
+        PyErr_SetString(
+            PyExc_ValueError,
+            "navigation needs enabled/use_sidecar in {0, 1}, max_goals >= 1 and a finite feasibility_bonus_m >= 0");
+        return -1;
+    }
+    return 0;
+}
+
+// Navigation observation and P controller settings of one env. 0 on success.
+static int unpack_navigation_args(PyObject *kwargs, Drive *env) {
+    if (unpack_navigation_build_args(kwargs, env) != 0) {
+        return -1;
+    }
+    env->navigation_obs_waypoints = (int) unpack(kwargs, "navigation_obs_waypoints");
+    env->navigation_obs_distance_m = (float) unpack(kwargs, "navigation_obs_distance_m");
+    env->navigation_obs_feasibility_max_s = (float) unpack(kwargs, "navigation_obs_feasibility_max_s");
+    ZNaviPCtrlConfig pctrl = znavi_pctrl_default_config();
+    pctrl.speed_gain = (float) unpack(kwargs, "pctrl_speed_gain");
+    pctrl.gap_position_gain = (float) unpack(kwargs, "pctrl_gap_position_gain");
+    pctrl.gap_velocity_gain = (float) unpack(kwargs, "pctrl_gap_velocity_gain");
+    pctrl.lateral_offset_gain = (float) unpack(kwargs, "pctrl_lateral_offset_gain");
+    pctrl.heading_gain = (float) unpack(kwargs, "pctrl_heading_gain");
+    pctrl.speed_limit_fraction = (float) unpack(kwargs, "pctrl_speed_limit_fraction");
+    pctrl.lead_brake_decel = (float) unpack(kwargs, "pctrl_lead_brake_decel");
+    pctrl.tangent_heading = (int) unpack(kwargs, "pctrl_tangent_heading");
+    pctrl.default_speed = UNKNOWN_LANE_SPEED_LIMIT_MPS;
+    pctrl.steering_limit = MAX_STEERING_ANGLE_RAD;
+    pctrl.accel_min = ACCEL_LONG_LIMIT[0];
+    pctrl.accel_max = ACCEL_LONG_LIMIT[1];
+    env->pctrl_config = pctrl;
+    if (PyErr_Occurred()) {
+        return -1;
+    }
+    if (env->navigation_obs_waypoints < 0 || env->navigation_obs_waypoints > NAVIGATION_MAX_OBS_WAYPOINTS
+        || !(env->navigation_obs_distance_m > 0.0f) || !isfinite(env->navigation_obs_distance_m)
+        || !(env->navigation_obs_feasibility_max_s > 0.0f) || !isfinite(env->navigation_obs_feasibility_max_s)) {
+        PyErr_Format(
+            PyExc_ValueError,
+            "navigation_obs_waypoints must be in [0, %d], navigation_obs_distance_m and "
+            "navigation_obs_feasibility_max_s finite and > 0",
+            NAVIGATION_MAX_OBS_WAYPOINTS);
+        return -1;
+    }
+    const char *pctrl_error = znavi_pctrl_validate_config(&env->pctrl_config);
+    if (pctrl_error != NULL) {
+        PyErr_Format(PyExc_ValueError, "invalid P controller configuration: %s", pctrl_error);
+        return -1;
+    }
+    int uses_pctrl = env->sdc_controller == CONTROLLER_PCTRL || env->non_sdc_controller == CONTROLLER_PCTRL
+        || env->non_vehicle_controller == CONTROLLER_PCTRL;
+    if ((uses_pctrl || env->navigation_obs_waypoints > 0) && !env->navigation_enabled) {
+        PyErr_SetString(PyExc_ValueError, "the pctrl controller and navigation observations need navigation_enabled");
+        return -1;
+    }
+    return 0;
+}
+
 static int unpack_map_cache_args(PyObject *kwargs, Drive *config, const char ***paths, int *num_map_files) {
     PyObject *map_files = PyDict_GetItemString(kwargs, "map_files");
     if (map_files == NULL || !PyList_Check(map_files)) {
@@ -415,7 +487,7 @@ static int unpack_map_cache_args(PyObject *kwargs, Drive *config, const char ***
     config->obs_range_road_front_m = (float) unpack(kwargs, "obs_range_road_front_m");
     config->obs_range_road_behind_m = (float) unpack(kwargs, "obs_range_road_behind_m");
     config->obs_range_road_side_m = (float) unpack(kwargs, "obs_range_road_side_m");
-    if (PyErr_Occurred()) {
+    if (PyErr_Occurred() || unpack_navigation_build_args(kwargs, config) != 0) {
         return -1;
     }
     if (config->use_neighbor_cache < 0 || config->use_neighbor_cache > 1 || config->obs_lane_stride < 1
@@ -478,6 +550,56 @@ static PyObject *map_cache_release_py(
         return NULL;
     }
     Py_RETURN_NONE;
+}
+
+static PyObject *write_navigation_sidecar_py(
+    PyObject *self __attribute__((unused)),
+    PyObject *args __attribute__((unused)),
+    PyObject *kwargs) {
+    if (kwargs == NULL) {
+        PyErr_SetString(PyExc_TypeError, "write_navigation_sidecar takes keyword arguments");
+        return NULL;
+    }
+    PyObject *map_file_obj = PyDict_GetItemString(kwargs, "map_file");
+    PyObject *sidecar_obj = PyDict_GetItemString(kwargs, "sidecar_file");
+    const char *map_file = map_file_obj != NULL ? PyUnicode_AsUTF8(map_file_obj) : NULL;
+    if (map_file == NULL) {
+        PyErr_SetString(PyExc_TypeError, "write_navigation_sidecar needs map_file (str)");
+        return NULL;
+    }
+    const char *sidecar_file = sidecar_obj != NULL && sidecar_obj != Py_None ? PyUnicode_AsUTF8(sidecar_obj) : NULL;
+    if (PyErr_Occurred()) {
+        return NULL;
+    }
+    Drive *env = calloc(1, sizeof(Drive));
+    if (env == NULL) {
+        return PyErr_NoMemory();
+    }
+    env->map_name = strdup(map_file); // the sidecar binds to this file's CRC; freed with the map data
+    if (env->map_name == NULL) {
+        free(env);
+        return PyErr_NoMemory();
+    }
+    if (unpack_navigation_build_args(kwargs, env) != 0) {
+        free(env->map_name);
+        free(env);
+        return NULL;
+    }
+    if (load_map_binary(map_file, env) != 0) {
+        PyErr_Format(PyExc_RuntimeError, "Failed to load map binary: %s", map_file);
+        free_probe_env(env);
+        return NULL;
+    }
+    char *default_sidecar = sidecar_file == NULL ? znavi_sidecar_path(map_file) : NULL;
+    int num_goals = 0;
+    int status = navigation_write_sidecar(env, sidecar_file != NULL ? sidecar_file : default_sidecar, &num_goals);
+    free(default_sidecar);
+    free_probe_env(env);
+    if (status != 0) {
+        PyErr_Format(PyExc_RuntimeError, "Failed to write the navigation sidecar of map: %s", map_file);
+        return NULL;
+    }
+    return PyLong_FromLong((long) num_goals);
 }
 
 static int my_init(Drive *env, PyObject *kwargs) {
@@ -615,6 +737,9 @@ static int my_init(Drive *env, PyObject *kwargs) {
     env->pdm_horizon_seconds = (float) unpack(kwargs, "pdm_horizon_s");
     if (!(env->pdm_horizon_seconds > 0.0f) || !isfinite(env->pdm_horizon_seconds)) {
         PyErr_SetString(PyExc_ValueError, "pdm_horizon_s must be a positive finite float");
+        return -1;
+    }
+    if (unpack_navigation_args(kwargs, env) != 0) {
         return -1;
     }
     env->replay_expert_agents = (int) unpack(kwargs, "replay_expert_agents");

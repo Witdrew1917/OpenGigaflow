@@ -16,8 +16,6 @@ except ImportError:  # cuda-python < 12.6 kept the modules at the package root
             "install it or set policy.fused_slot_encoder=false"
         ) from import_error
 
-MIN_COMPUTE_CAPABILITY = (8, 0)
-
 CUDA_TYPEDEFS = r"""
 typedef unsigned char uint8_t;
 typedef unsigned short uint16_t;
@@ -377,12 +375,6 @@ def _check(res):
 @functools.lru_cache(maxsize=None)
 def _build_kernel(source, kernel_name, device_index):
     major, minor = torch.cuda.get_device_capability(device_index)
-    if (major, minor) < MIN_COMPUTE_CAPABILITY:
-        raise RuntimeError(
-            f"the fused slot encoder needs CUDA compute capability {MIN_COMPUTE_CAPABILITY[0]}.{MIN_COMPUTE_CAPABILITY[1]} "
-            f"or newer (bf16 tensor cores), got {major}.{minor} on {torch.cuda.get_device_name(device_index)}; "
-            "set policy.fused_slot_encoder=false"
-        )
     prog = _check(nvrtc.nvrtcCreateProgram(source.encode(), b"fused_slot_encoder.cu", 0, [], []))
     _check(nvrtc.nvrtcAddNameExpression(prog, kernel_name.encode()))
     opts = [

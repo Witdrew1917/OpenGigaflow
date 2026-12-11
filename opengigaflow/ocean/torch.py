@@ -89,7 +89,7 @@ class DriveBackbone(nn.Module):
             + binding.NUM_TRAFFIC_CONTROL_STATES
         )
         self.obs_valid_count_features = binding.OBS_VALID_COUNT_FEATURES
-        self.context_dim = env.num_reward_coefs + env.goal_dim
+        self.context_dim = env.num_reward_coefs + env.goal_dim + getattr(env, "navigation_obs_dim", 0)
 
         self.ego_encoder = self._create_encoder(self.ego_features_count, ego_input_size)
         encoders_out = ego_input_size

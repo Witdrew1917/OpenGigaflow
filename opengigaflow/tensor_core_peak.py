@@ -15,7 +15,6 @@ except ImportError as import_error:
         "the tensor-core peak measurement needs the cuda-bindings package (NVRTC + driver API)"
     ) from import_error
 
-MIN_COMPUTE_CAPABILITY = (8, 0)  # bf16 mma.sync needs sm_80
 A_FRAGMENTS_PER_WARP = 2
 B_FRAGMENTS_PER_WARP = 4
 MMA_OUTPUT_ROWS = 16

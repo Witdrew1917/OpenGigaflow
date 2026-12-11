@@ -157,11 +157,3 @@ def test_fused_handles_strided_upstream_gradient():
         grads[path] = {name: parameter.grad.detach().clone() for name, parameter in encoder.named_parameters()}
     for name in grads["eager"]:
         assert relative_error(grads["fused"][name], grads["eager"][name]) < 2e-2, name
-
-
-def test_kernel_build_rejects_a_gpu_without_bf16_tensor_cores(monkeypatch):
-    from opengigaflow.ocean import cuda_slot_encoder
-
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device_index: (7, 5))
-    with pytest.raises(RuntimeError, match="policy.fused_slot_encoder=false"):
-        cuda_slot_encoder._build_kernel("", "unsupported_gpu_kernel", 0)

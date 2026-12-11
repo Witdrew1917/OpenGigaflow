@@ -1112,6 +1112,7 @@ static struct SharedMapData *map_cache_store(Drive *env) {
     entry->obs_lane_stride = env->obs_lane_stride;
     entry->obs_boundary_stride = env->obs_boundary_stride;
     entry->obs_stride_merge_segments = env->obs_stride_merge_segments;
+    entry->navigation = env->navigation;
     entry->ref_count = 1;
     entry->owner_pid = getpid();
     map_cache_insert(entry);
@@ -1154,6 +1155,7 @@ static void free_shared_map_data(struct SharedMapData *shared) {
     free_grid_map(shared->grid_map);
     free(shared->neighbor_offsets);
     free_lane_graph(&shared->lane_graph);
+    znavi_free(shared->navigation);
     free(shared->map_name);
     for (int i = 0; i < g_map_cache_count; i++) {
         if (g_map_cache[i] == shared) {
@@ -1188,7 +1190,9 @@ static void free_loaded_map_data(Drive *env) {
         free(env->neighbor_offsets);
         free_grid_map(env->grid_map);
         free_lane_graph(&env->lane_graph);
+        znavi_free(env->navigation);
     }
+    env->navigation = NULL;
     free(env->objects_of_interest);
     free(env->tracks_to_predict);
     free(env->map_name);
@@ -1228,6 +1232,15 @@ static int release_preloaded_map_cache(Drive *config, const char **map_files, in
     return 0;
 }
 
+// Builds the map's navigation once per shared geometry (navigation_enabled only). 0 on success.
+static int ensure_shared_navigation(Drive *env, struct SharedMapData *shared) {
+    if (!env->navigation_enabled || shared->navigation != NULL) {
+        return 0;
+    }
+    shared->navigation = navigation_build(env, shared->road_elements, shared->num_road_elements);
+    return shared->navigation != NULL ? 0 : -1;
+}
+
 // Keep one cache reference per map and discard temporary per-scenario data after loading.
 static int preload_map_cache(Drive *config, const char **map_files, int num_map_files) {
     for (int i = 0; i < num_map_files; i++) {
@@ -1241,6 +1254,11 @@ static int preload_map_cache(Drive *config, const char **map_files, int num_map_
                 cache_neighbor_offsets(&env);
             }
             shared->ref_count++;
+            if (ensure_shared_navigation(&env, shared) != 0) {
+                free(env.map_name);
+                release_preloaded_map_cache(config, map_files, i + 1);
+                return -1;
+            }
             free(env.map_name);
             continue;
         }
@@ -1263,7 +1281,12 @@ static int preload_map_cache(Drive *config, const char **map_files, int num_map_
         }
         env.shared_map = map_cache_store(&env);
         env.shared_map->ref_count++;
+        int navigation_status = ensure_shared_navigation(&env, env.shared_map);
         free_loaded_map_data(&env);
+        if (navigation_status != 0) {
+            release_preloaded_map_cache(config, map_files, i + 1);
+            return -1;
+        }
     }
     return g_map_cache_count;
 }

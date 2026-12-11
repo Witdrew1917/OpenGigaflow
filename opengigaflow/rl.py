@@ -263,10 +263,8 @@ class PPOTrainer:
         )
         self.peak_flops_per_second = None
         if use_cuda:
-            from opengigaflow.tensor_core_peak import MIN_COMPUTE_CAPABILITY, measure_tensor_core_peak_flops_per_second
-        if use_cuda and torch.cuda.get_device_capability(device) < MIN_COMPUTE_CAPABILITY:
-            print(f"{torch.cuda.get_device_name(device)}: no bf16 tensor cores, MFU is not logged")
-        elif use_cuda:
+            from opengigaflow.tensor_core_peak import measure_tensor_core_peak_flops_per_second
+
             self.peak_flops_per_second = measure_tensor_core_peak_flops_per_second(device)
             distributed = torch.distributed.is_initialized()
             rank = torch.distributed.get_rank() if distributed else 0

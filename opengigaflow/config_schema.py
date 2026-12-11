@@ -108,16 +108,19 @@ class Controller(Enum):
     replay = 2
     idm = 3
     pdm = 4
+    pctrl = 5
 
 
 class NonVehicleController(Enum):
-    # config-only "auto": Drive resolves it to replay when non_sdc_controller is idm or pdm, else to non_sdc_controller
+    # config-only "auto": Drive resolves it to replay when non_sdc_controller is idm, pdm or pctrl, else to
+    # non_sdc_controller
     auto = -1
     static = 0
     policy = 1
     replay = 2
     idm = 3
     pdm = 4
+    pctrl = 5
 
 
 class InitMode(Enum):
@@ -223,6 +226,21 @@ class DriveEnvConfig:
     non_sdc_controller: Controller = MISSING
     non_vehicle_controller: NonVehicleController = MISSING
     pdm_horizon_s: float = _constrained_field(POSITIVE_NUMBER_CONSTRAINT)
+    navigation_enabled: bool = MISSING
+    navigation_max_goals: int = _constrained_field(POSITIVE_INT_CONSTRAINT)
+    navigation_feasibility_bonus_m: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    navigation_use_sidecar: bool = MISSING
+    navigation_obs_waypoints: int = _constrained_field(NONNEGATIVE_INT_CONSTRAINT)
+    navigation_obs_distance_m: float = _constrained_field(POSITIVE_NUMBER_CONSTRAINT)
+    navigation_obs_feasibility_max_s: float = _constrained_field(POSITIVE_NUMBER_CONSTRAINT)
+    pctrl_speed_gain: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_gap_position_gain: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_gap_velocity_gain: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_lateral_offset_gain: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_heading_gain: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_speed_limit_fraction: float = _constrained_field(PROBABILITY_CONSTRAINT)
+    pctrl_lead_brake_decel: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
+    pctrl_tangent_heading: bool = MISSING
     replay_expert_agents: int = MISSING
     init_mode: InitMode = MISSING
     compute_eval_metrics: bool = MISSING

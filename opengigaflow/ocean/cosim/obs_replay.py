@@ -106,6 +106,8 @@ class ObsReplayCapture:
     def _check_layout(self, obs_dim):
         """The viewer decodes the obs from binding constants + env_cfg; refuse to write a replay it would misread."""
         env = self.env
+        if getattr(env, "navigation_obs_dim", 0) > 0:
+            raise RuntimeError("obs replay does not decode navigation observations: set navigation_obs_waypoints 0")
         viewer_dim = (
             env.ego_features
             + env.num_reward_coefs

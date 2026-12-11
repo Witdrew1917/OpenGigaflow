@@ -1,5 +1,12 @@
 #include "constants.h"
 
+// OGF_ZNAVI_EXTERNAL (setup.py, ZNAVI_DIR=...): znavi from a local checkout instead of the vendored copy
+#ifdef OGF_ZNAVI_EXTERNAL
+#include <znavi/znavi.h>
+#else
+#include "third_party/znavi/znavi.h"
+#endif
+
 #include <stdlib.h>
 
 static inline int is_road_lane(int type) {
@@ -106,6 +113,14 @@ struct Agent {
     int partner_blindness_counter;   // steps left in the current blind interval, 0 = sees partners normally
     unsigned char is_blind_partner;  // episode-level flag: agent may restrict partner visibility
     unsigned char is_phantom_braker; // episode-level flag: agent may phantom-brake
+
+    // Navigation (navigation_enabled): route state towards the current goal, see navigation.h
+    ZNaviAgent nav;
+    ZNaviPCtrlState pctrl;           // CONTROLLER_PCTRL memory
+    int nav_routed;                  // nav was routed (and holds one znavi_route_to reference on nav.goal when >= 0)
+    float nav_goal_x;                // current goal the route was computed for
+    float nav_goal_y;
+    int nav_goal_count;
 };
 
 struct ScriptedPedestrian {

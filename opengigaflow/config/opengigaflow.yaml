@@ -97,16 +97,49 @@ env:
   # Controller used by agent 0, the canonical SDC/target. "idm" and "pdm" are rule-based and follow the agent's
   # lane route (gigaflow: goal_source route; replay: the route stored in the map file): IDM keeps to the lane
   # center behind its leader, PDM rolls out lateral offsets x target speeds and drives the best-scored one.
-  # options: "static", "policy", "replay", "idm", "pdm"
+  # "pctrl" is the znavi P controller: it follows the navigation route to the agent's current goal (any
+  # goal_source) and keeps a gap to the lead on that route; it needs navigation_enabled.
+  # options: "static", "policy", "replay", "idm", "pdm", "pctrl"
   sdc_controller: policy
   # Controller used by non-SDC vehicles.
-  # options: "static", "policy", "replay", "idm", "pdm"
+  # options: "static", "policy", "replay", "idm", "pdm", "pctrl"
   non_sdc_controller: policy
-  # Controller used by non-vehicle agents. "auto" follows non_sdc_controller unless it is "idm" or "pdm", then it uses "replay".
-  # options: "auto", "static", "policy", "replay", "idm", "pdm"
+  # Controller used by non-vehicle agents. "auto" follows non_sdc_controller unless it is "idm", "pdm" or "pctrl",
+  # then it uses "replay".
+  # options: "auto", "static", "policy", "replay", "idm", "pdm", "pctrl"
   non_vehicle_controller: auto
   # PDM rollout horizon (s), in steps of dt; it grows with speed so that a full stop always fits in it
   pdm_horizon_s: 4.0
+  # Lane-level navigation (znavi, ocean/drive/third_party/znavi): one route graph per map, built at load (or read
+  # from a matching <map>.znavi sidecar), routes each agent online to its current goal. Needed by "pctrl" and
+  # the navigation observations; off by default (no cost, observations unchanged).
+  navigation_enabled: false
+  # Goal-table capacity per map (grows on demand up to this; unreferenced goals are recycled first)
+  navigation_max_goals: 1024
+  # Fixed feasibility bonus (m) added to every lane-change budget; fixed so routes do not depend on request order
+  navigation_feasibility_bonus_m: 300.0
+  # Load <map>.znavi (data_utils/navigation_sidecar.py) when its CRC matches the map binary
+  navigation_use_sidecar: true
+  # Route waypoints (ego frame x, y) appended to the goal observation, plus 3 lane feasibility times; 0: none
+  navigation_obs_waypoints: 0
+  # Route length the observed waypoints span (m), also their normalization
+  navigation_obs_distance_m: 40.0
+  # Lane feasibility times (left / current / right lane) are clipped to this and normalized by it (s)
+  navigation_obs_feasibility_max_s: 30.0
+  # P controller gains: acceleration per m/s speed error, per m gap error and per m/s lead speed difference;
+  # curvature per m lateral offset and per rad heading error
+  pctrl_speed_gain: 1.0
+  pctrl_gap_position_gain: 1.0
+  pctrl_gap_velocity_gain: 1.0
+  pctrl_lateral_offset_gain: 0.05
+  pctrl_heading_gain: 0.5
+  # Fraction of the lane speed limit the P controller drives at
+  pctrl_speed_limit_fraction: 1.0
+  # Brake at the constant deceleration that stops min_gap behind the lead once it exceeds this (m/s^2); 0: off
+  pctrl_lead_brake_decel: 3.0
+  # Steer towards the lane tangent (true) instead of the chord to the next route point (PufferDrive), which cuts
+  # bends by ~heading_gain * curvature / lateral_offset_gain
+  pctrl_tangent_heading: true
   # Per-agent override, independent of the controllers above: agents flagged mark_as_expert
   # in the scenario data are forced to log-replay (1) or follow their controller setting (0)
   replay_expert_agents: 1

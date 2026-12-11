@@ -113,12 +113,25 @@ class TorchBuildExt(cpp_extension.BuildExtension):
         super().run()
 
 
+# znavi headers are vendored in opengigaflow/ocean/drive/third_party/znavi (see ZNAVI_VERSION);
+# ZNAVI_DIR=/path/to/znavi builds against a local znavi checkout instead
+ZNAVI_DIR = os.environ.get("ZNAVI_DIR")
+c_include_dirs = [numpy.get_include()]
+c_define_macros = []
+if ZNAVI_DIR:
+    znavi_include = os.path.join(os.path.abspath(ZNAVI_DIR), "include")
+    if not os.path.isfile(os.path.join(znavi_include, "znavi", "znavi.h")):
+        raise RuntimeError(f"ZNAVI_DIR={ZNAVI_DIR} does not contain include/znavi/znavi.h")
+    c_include_dirs.append(znavi_include)
+    c_define_macros.append(("OGF_ZNAVI_EXTERNAL", "1"))
+
 c_extension_paths = ["opengigaflow/ocean/drive"]
 c_extensions = [
     Extension(
         "opengigaflow.ocean.drive.binding",
         sources=["opengigaflow/ocean/drive/binding.c"],
-        include_dirs=[numpy.get_include()],
+        include_dirs=c_include_dirs,
+        define_macros=c_define_macros,
         extra_compile_args=extra_compile_args,
         extra_link_args=extra_link_args,
     )

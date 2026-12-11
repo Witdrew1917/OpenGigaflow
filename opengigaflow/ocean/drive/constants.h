@@ -64,6 +64,7 @@
 #define CONTROLLER_REPLAY 2
 #define CONTROLLER_IDM 3
 #define CONTROLLER_PDM 4
+#define CONTROLLER_PCTRL 5 // znavi P controller following the agent's navigation route
 
 // Episode generation
 #define SIMULATION_MODE_GIGAFLOW 0

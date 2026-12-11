@@ -163,7 +163,19 @@ def read_bin(path: Path) -> dict:
     }
 
 
-def write_bin(data: dict, path: Path):
+def write_bin(data: dict, path: Path, navigation_sidecar: bool = False):
+    """Write data as a map .bin. A <map>.znavi navigation sidecar next to it no longer matches the new binary:
+    navigation_sidecar=True regenerates it, otherwise a stale one is removed."""
+    _write_bin(data, path)
+    from data_utils.navigation_sidecar import sidecar_path, write_navigation_sidecar
+
+    if navigation_sidecar:
+        write_navigation_sidecar(path)
+    else:
+        sidecar_path(path).unlink(missing_ok=True)
+
+
+def _write_bin(data: dict, path: Path):
     with open(path, "wb") as f:
         agents, roads, traffic, objects = data["agents"], data["roads"], data["traffic"], data["objects"]
         lane_roads = [r for r in roads if _is_lane(r["type"])]

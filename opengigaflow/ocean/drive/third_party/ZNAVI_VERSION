@@ -1,0 +1,4 @@
+# Vendored by znavi scripts/vendor.sh - do not edit the headers here, re-vendor instead.
+version: b88d170-dirty
+commit: b88d170fbe511346026b6bda3599515286bb57f9ff069c6e6cbf43c671933f28
+headers_sha256: f2d5424756a3577e391f796743a962adcd30f4f5202d092539c7bb97980e73e2

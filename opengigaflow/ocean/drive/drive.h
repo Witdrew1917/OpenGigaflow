@@ -120,6 +120,7 @@ struct SharedMapData {
     int obs_lane_stride;
     int obs_boundary_stride;
     int obs_stride_merge_segments;
+    ZNavi *navigation; // NULL until an env with navigation_enabled uses the map
     int ref_count;
     pid_t owner_pid;
 };
@@ -208,6 +209,17 @@ struct Drive {
     int non_sdc_controller;
     int non_vehicle_controller;
     float pdm_horizon_seconds;
+    // Navigation (navigation.h): routes, navigation observations and the P controller
+    int navigation_enabled;
+    int navigation_max_goals;             // goal table capacity of the map's navigation
+    float navigation_feasibility_bonus_m; // fixed znavi feasibility bonus, keeps routes order-independent
+    int navigation_use_sidecar;           // load <map>.znavi when it matches the map binary
+    int navigation_obs_waypoints;         // route waypoints in the observation, 0: no navigation observation
+    float navigation_obs_distance_m;      // route length the waypoints span (and their normalization)
+    float navigation_obs_feasibility_max_s;
+    ZNavi *navigation;                     // owned by shared_map when the map cache is used, else by the env
+    ZNaviPCtrlConfig pctrl_config;
+    ZNaviPCtrlOther *pctrl_others; // [num_agents] lead-search snapshot, NULL without P controlled agents
     int replay_expert_agents;
     int simulation_mode;
     int termination_mode;
@@ -590,6 +602,7 @@ static inline void project_vector_to_ego_frame(
     project_vector_to_local(world_vec_x, world_vec_y, ego->cos_heading, ego->sin_heading, rel_x, rel_y);
 }
 
+#include "navigation.h"
 #include "map_data.h"
 
 static float compute_lane_progress(
@@ -3428,6 +3441,19 @@ int init(Drive *env) {
             env->shared_map = map_cache_store(env);
         }
     }
+    if (env->navigation_enabled) {
+        if (env->shared_map != NULL) {
+            if (ensure_shared_navigation(env, env->shared_map) != 0) {
+                return -1;
+            }
+            env->navigation = env->shared_map->navigation;
+        } else {
+            env->navigation = navigation_build(env, env->road_elements, env->num_road_elements);
+            if (env->navigation == NULL) {
+                return -1;
+            }
+        }
+    }
     if (env->simulation_mode == SIMULATION_MODE_REPLAY && (!isfinite(env->log_dt) || env->log_dt <= 0.0f)) {
         fprintf(stderr, "[ERROR] -> Replay map %s has invalid log_dt %f\n", env->map_name, (double) env->log_dt);
         return -1;
@@ -3485,6 +3511,13 @@ int init(Drive *env) {
     }
     set_start_position(env);
     env->logs = (Log *) calloc(env->active_agent_count, sizeof(Log));
+    if (env->navigation != NULL) {
+        env->pctrl_others = (ZNaviPCtrlOther *) calloc(env->num_agents > 0 ? env->num_agents : 1, sizeof(ZNaviPCtrlOther));
+        if (env->pctrl_others == NULL) {
+            fprintf(stderr, "[ERROR] -> Failed to allocate the P controller snapshot for map: %s\n", env->map_name);
+            return -1;
+        }
+    }
 
     for (int i = 0; i < env->active_agent_count; i++) {
         Agent *agent = &env->agents[env->active_agent_indices[i]];
@@ -3500,6 +3533,8 @@ int init(Drive *env) {
 }
 
 void c_close(Drive *env) {
+    navigation_release_agents(env);
+    free(env->pctrl_others);
     free(env->active_agent_indices);
     free(env->logs);
     free(env->lane_speed_limit_mps);
@@ -3521,7 +3556,7 @@ static int compute_observation_size(Drive *env) {
     return EGO_FEATURES + PARTNER_ROW_FEATURES * env->obs_slots_partners_n
         + LANE_ROW_FEATURES * env->obs_slots_lane_kept + BOUNDARY_FEATURES * env->obs_slots_boundary_kept
         + traffic_control_feature_count(env) * env->obs_slots_traffic_controls_n + OBS_VALID_COUNT_FEATURES
-        + env->reward_conditioning * NUM_REWARD_COEFS + env->num_goals * GOAL_FEATURES;
+        + env->reward_conditioning * NUM_REWARD_COEFS + env->num_goals * GOAL_FEATURES + navigation_obs_size(env);
 }
 
 int get_track_id_or_placeholder(Drive *env, int agent_idx) {
@@ -4444,7 +4479,7 @@ static int write_reward_target_obs(Drive *env, Agent *ego, float *obs, int obs_i
         obs[obs_idx++] = (ego->list_goal_z[goal_idx] - ego->sim_z) / env->obs_norm_z_m;
     }
 
-    return obs_idx;
+    return write_navigation_obs(env, ego, obs, obs_idx);
 }
 
 typedef struct {
@@ -4817,6 +4852,9 @@ static int write_traffic_control_obs(Drive *env, Agent *ego, float *obs, int obs
 }
 
 static void compute_observations(Drive *env) {
+    if (env->navigation != NULL) {
+        update_navigation(env);
+    }
     int obs_per_agent = compute_observation_size(env);
     memset(env->observations, 0, obs_per_agent * env->active_agent_count * sizeof(float));
     PartnerScanEntry partner_scan[env->num_agents];
@@ -4847,7 +4885,9 @@ static void compute_observations(Drive *env) {
     }
 }
 
-static void move_dynamics(Drive *env, int action_idx, int agent_idx) {
+// Jerk dynamics driven by a normalized action pair in [-1, 1] (longitudinal, lateral); see move_dynamics.
+// The action is only read for agents that move.
+static void apply_jerk_actions(Drive *env, int agent_idx, const float *jerk_action) {
     Agent *agent = &env->agents[agent_idx];
     copy_pose_to_prev(agent);
 
@@ -4871,10 +4911,9 @@ static void move_dynamics(Drive *env, int action_idx, int agent_idx) {
     }
 
     // action in [-1, 1]: braking scales to -JERK_LONG[0], throttle to JERK_LONG[3]
-    float (*action_array_f)[2] = (float (*)[2]) env->actions;
-    float j_long_action = action_array_f[action_idx][0];
+    float j_long_action = jerk_action[0];
     float j_long = j_long_action * (j_long_action < 0.0f ? -JERK_LONG[0] : JERK_LONG[3]);
-    float j_lat = action_array_f[action_idx][1] * JERK_LAT[2];
+    float j_lat = jerk_action[1] * JERK_LAT[2];
     if (agent->phantom_braking_counter > 0) {
         j_long = JERK_LONG[0];
     }
@@ -4967,6 +5006,11 @@ static void move_dynamics(Drive *env, int action_idx, int agent_idx) {
     update_agent_z(env, agent);
 }
 
+static void move_dynamics(Drive *env, int action_idx, int agent_idx) {
+    float (*action_array_f)[2] = (float (*)[2]) env->actions;
+    apply_jerk_actions(env, agent_idx, action_array_f[action_idx]);
+}
+
 static void apply_pose_noise(Drive *env, Agent *agent) {
     // GIGAFLOW dynamics randomization: brownian buffeting applied to the pose, not integrated through speed.
     agent->sim_x += sample_normal(&env->rng_state, env->pose_noise_xy_m);
@@ -4999,6 +5043,7 @@ static void restore_goal_reached_at_reset(Agent *agent, Log *agent_log) {
 
 void c_reset(Drive *env) {
     env->autoreset_pending = 0;
+    navigation_release_agents(env); // poses and goals restart: route every agent again
     env->episode_end_timestep = env->scenario_length;
     if (env->first_reset_pending) {
         env->first_reset_pending = 0;
@@ -5113,6 +5158,9 @@ void c_step(Drive *env) {
         move_expert(env, env->expert_static_agent_indices[i]);
     }
     move_scripted_pedestrians(env);
+    if (env->pctrl_others != NULL) {
+        snapshot_pctrl_others(env);
+    }
     for (int i = 0; i < env->active_agent_count; i++) {
         env->logs[i].episode_length += 1;
         int agent_idx = env->active_agent_indices[i];
@@ -5127,6 +5175,8 @@ void c_step(Drive *env) {
             move_idm(env, agent_idx);
         } else if (agent->controller == CONTROLLER_PDM) {
             move_pdm(env, agent_idx);
+        } else if (agent->controller == CONTROLLER_PCTRL) {
+            move_pctrl(env, i, agent_idx);
         } else if (agent->controller == CONTROLLER_REPLAY && env->simulation_mode == SIMULATION_MODE_REPLAY) {
             move_expert(env, agent_idx);
         }

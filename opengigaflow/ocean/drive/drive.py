@@ -104,6 +104,21 @@ class Drive(opengigaflow.VecEnv):
         non_sdc_controller="policy",
         non_vehicle_controller="auto",
         pdm_horizon_s=4.0,
+        navigation_enabled=False,
+        navigation_max_goals=1024,
+        navigation_feasibility_bonus_m=300.0,
+        navigation_use_sidecar=True,
+        navigation_obs_waypoints=0,
+        navigation_obs_distance_m=40.0,
+        navigation_obs_feasibility_max_s=30.0,
+        pctrl_speed_gain=1.0,
+        pctrl_gap_position_gain=1.0,
+        pctrl_gap_velocity_gain=1.0,
+        pctrl_lateral_offset_gain=0.05,
+        pctrl_heading_gain=0.5,
+        pctrl_speed_limit_fraction=1.0,
+        pctrl_lead_brake_decel=3.0,
+        pctrl_tangent_heading=True,
         replay_expert_agents=1,
         map_dir=None,
         config_only=False,
@@ -299,6 +314,39 @@ class Drive(opengigaflow.VecEnv):
             raise ValueError(f"pdm_horizon_s must be finite and > 0. Got: {pdm_horizon_s}")
         if "pdm" in (sdc_controller, non_sdc_controller) and simulation_mode == "gigaflow" and goal_source != "route":
             raise ValueError("the pdm controller follows the agent's route: gigaflow needs goal_source 'route'")
+        # Navigation (znavi): online routes to each agent's goal, the pctrl controller and navigation observations.
+        self.navigation_enabled = int(bool(navigation_enabled))
+        self.navigation_max_goals = int(navigation_max_goals)
+        self.navigation_feasibility_bonus_m = float(navigation_feasibility_bonus_m)
+        self.navigation_use_sidecar = int(bool(navigation_use_sidecar))
+        self.navigation_obs_waypoints = int(navigation_obs_waypoints)
+        self.navigation_obs_distance_m = float(navigation_obs_distance_m)
+        self.navigation_obs_feasibility_max_s = float(navigation_obs_feasibility_max_s)
+        self.pctrl_gains = {
+            "pctrl_speed_gain": float(pctrl_speed_gain),
+            "pctrl_gap_position_gain": float(pctrl_gap_position_gain),
+            "pctrl_gap_velocity_gain": float(pctrl_gap_velocity_gain),
+            "pctrl_lateral_offset_gain": float(pctrl_lateral_offset_gain),
+            "pctrl_heading_gain": float(pctrl_heading_gain),
+            "pctrl_speed_limit_fraction": float(pctrl_speed_limit_fraction),
+            "pctrl_lead_brake_decel": float(pctrl_lead_brake_decel),
+            "pctrl_tangent_heading": int(bool(pctrl_tangent_heading)),
+        }
+        if not self.navigation_enabled and (
+            "pctrl" in (sdc_controller, non_sdc_controller, non_vehicle_controller) or self.navigation_obs_waypoints
+        ):
+            raise ValueError("the pctrl controller and navigation_obs_waypoints > 0 need navigation_enabled")
+        if not 0 <= self.navigation_obs_waypoints <= binding.NAVIGATION_MAX_OBS_WAYPOINTS:
+            raise ValueError(
+                f"navigation_obs_waypoints must be in [0, {binding.NAVIGATION_MAX_OBS_WAYPOINTS}]. "
+                f"Got: {navigation_obs_waypoints}"
+            )
+        self.navigation_obs_dim = (
+            self.navigation_obs_waypoints * binding.NAVIGATION_WAYPOINT_FEATURES
+            + binding.NAVIGATION_FEASIBILITY_FEATURES
+            if self.navigation_obs_waypoints > 0
+            else 0
+        )
 
         self.ego_features = binding.EGO_FEATURES
 
@@ -392,6 +440,7 @@ class Drive(opengigaflow.VecEnv):
             self.ego_features
             + self.num_reward_coefs
             + self.goal_dim
+            + self.navigation_obs_dim
             + self.obs_slots_partners_n * self.partner_features
             + self.obs_slots_lane_kept * self.lane_features
             + self.obs_slots_boundary_kept * self.boundary_features
@@ -430,9 +479,10 @@ class Drive(opengigaflow.VecEnv):
             "replay": binding.CONTROLLER_REPLAY,
             "idm": binding.CONTROLLER_IDM,
             "pdm": binding.CONTROLLER_PDM,
+            "pctrl": binding.CONTROLLER_PCTRL,
         }
         if non_vehicle_controller == "auto":
-            non_vehicle_controller = "replay" if non_sdc_controller in ("idm", "pdm") else non_sdc_controller
+            non_vehicle_controller = "replay" if non_sdc_controller in ("idm", "pdm", "pctrl") else non_sdc_controller
         self.sdc_controller = controller_values[sdc_controller]
         self.non_sdc_controller = controller_values[non_sdc_controller]
         self.non_vehicle_controller = controller_values[non_vehicle_controller]
@@ -515,10 +565,19 @@ class Drive(opengigaflow.VecEnv):
             "obs_range_road_front_m": self.obs_range_road_front_m,
             "obs_range_road_behind_m": self.obs_range_road_behind_m,
             "obs_range_road_side_m": self.obs_range_road_side_m,
+            **self._navigation_build_kwargs(),
         }
         cached = binding.map_cache_preload(**preload_kwargs)
         self._preloaded_map_cache_kwargs = preload_kwargs
         return cached
+
+    def _navigation_build_kwargs(self):
+        return {
+            "navigation_enabled": self.navigation_enabled,
+            "navigation_max_goals": self.navigation_max_goals,
+            "navigation_feasibility_bonus_m": self.navigation_feasibility_bonus_m,
+            "navigation_use_sidecar": self.navigation_use_sidecar,
+        }
 
     def _env_init_kwargs(self, map_file, max_agents):
         return {
@@ -596,6 +655,11 @@ class Drive(opengigaflow.VecEnv):
             "non_sdc_controller": self.non_sdc_controller,
             "non_vehicle_controller": self.non_vehicle_controller,
             "pdm_horizon_s": self.pdm_horizon_s,
+            **self._navigation_build_kwargs(),
+            "navigation_obs_waypoints": self.navigation_obs_waypoints,
+            "navigation_obs_distance_m": self.navigation_obs_distance_m,
+            "navigation_obs_feasibility_max_s": self.navigation_obs_feasibility_max_s,
+            **self.pctrl_gains,
             "replay_expert_agents": self.replay_expert_agents,
             "simulation_mode": self.simulation_mode,
             "reward_conditioning": self.reward_conditioning,
