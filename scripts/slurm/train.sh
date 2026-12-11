@@ -14,8 +14,9 @@
 #   RUN_NAME=<run> sbatch scripts/slurm/train.sh train.seed=1 wandb=True wandb_project=<project>
 # Settings, from the environment or edited here:
 #   RUN_NAME                     the run lands in experiments/$RUN_NAME; submitting the same name again resumes it
+#   OGF_CONTAINER                the image the build and training run in (default in scripts/slurm/job_env.sh)
 #   GPUS_PER_NODE (8)            training ranks per node
-#   SELFPLAY_EVAL (1)            1: scripts/slurm/eval_selfplay.sh runs in this allocation once training has ended
+#   SELFPLAY_EVAL (1)            1: scripts/slurm/eval_selfplay.sh runs in this allocation once training has ended (its first node)
 #   SELFPLAY_EVAL_MAP_DIR, SELFPLAY_EVAL_WANDB_REPORT (0)  that eval's MAP_DIR and WANDB_REPORT
 #   FOLLOW_UP_EVALS              eval scripts submitted with RUN_DIR=<the run> once training has ended, space-separated
 RUN_NAME=${RUN_NAME:-my_run}
@@ -26,6 +27,9 @@ SELFPLAY_EVAL_WANDB_REPORT=${SELFPLAY_EVAL_WANDB_REPORT:-0}
 FOLLOW_UP_EVALS=${FOLLOW_UP_EVALS:-}
 
 source scripts/slurm/job_env.sh || exit 1
+source scripts/slurm/_git_state.sh || exit 1
+zpuffer_submit_with_snapshot "$0" "$@"
+zpuffer_snapshot || exit 1
 
 export MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
 export MASTER_PORT=29500
@@ -43,9 +47,8 @@ echo "run $RUN_NAME -> $RUN_DIR"
 # one BLAS/OpenMP thread per process: the env workers would otherwise thrash the CPUs
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 
-source .venv/bin/activate
-bash scripts/slurm/build_ext_if_changed.sh "$PD" || exit 1
-srun --cpus-per-task="$SLURM_CPUS_PER_TASK" torchrun \
+bash scripts/slurm/container_exec.sh bash scripts/slurm/build_ext_if_changed.sh "$PD" || exit 1
+srun --cpus-per-task="$SLURM_CPUS_PER_TASK" bash "$PD/scripts/slurm/container_exec.sh" torchrun \
     --nnodes="$SLURM_JOB_NUM_NODES" \
     --nproc-per-node="$GPUS_PER_NODE" \
     --rdzv_id="$SLURM_JOB_ID" \

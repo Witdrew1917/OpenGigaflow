@@ -90,7 +90,9 @@ torchrun --standalone --nnodes=1 --nproc-per-node=8 -m opengigaflow.rl train tra
 
 On SLURM, `RUN_NAME=<run> sbatch scripts/slurm/train.sh` trains one run on the nodes of its allocation and then
 runs the self-play evaluation; its arguments are config overrides in the Hydra syntax. The SLURM jobs write their
-logs to `experiments/logs/`, which must exist before submitting: `mkdir -p experiments/logs`. Submitting sweeps
+logs to `experiments/logs/`, which must exist before submitting: `mkdir -p experiments/logs`. Their python steps run in
+the Apptainer image of `scripts/apptainer/opengigaflow_cuda12.8.def`; set `OGF_CONTAINER` to the `.sif` (default in
+`scripts/slurm/job_env.sh`). Submitting sweeps
 from inside a Singularity container is described in [docs/cluster_training.md](docs/cluster_training.md).
 
 ## Evaluation

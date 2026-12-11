@@ -334,7 +334,7 @@ train:
   min_batch_size: null
   minibatch_size: 393216
   # Accumulate gradients above this size
-  max_minibatch_size: 393216
+  max_minibatch_size: 98304
   # Skip each PPO epoch's leftover minibatch (fewer than minibatch_size transitions) unless it is the only one
   discard_partial_minibatch: true
   bptt_horizon: 128

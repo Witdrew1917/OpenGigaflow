@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name eval_selfplay
-#SBATCH --nodes 1                        # every node runs GPUS_PER_NODE shards
+#SBATCH --nodes 1                        # the shards run on one node's GPUs
 #SBATCH --ntasks-per-node 1
 #SBATCH --gres gpu:8
 #SBATCH --exclusive                      # whole nodes: the env workers use every CPU
@@ -9,12 +9,12 @@
 #SBATCH --output experiments/logs/eval_selfplay_%j.out
 #SBATCH --error experiments/logs/eval_selfplay_%j.err
 ##SBATCH --partition <partition>         # site-specific options: uncomment and set, or pass them to sbatch
-# Self-play benchmark of a run's final_model.pt, one shard per GPU of the allocation (scripts/parallel_eval.py); results go to
+# Self-play benchmark of a run's final_model.pt, one shard per GPU of the node (scripts/parallel_eval.py, in OGF_CONTAINER); results go to
 # $RUN_DIR/eval (or $EVAL_OUTPUT_DIR_NAME). Submit from the checkout root, once experiments/logs exists:
 #   RUN_DIR=experiments/<run> sbatch scripts/slurm/eval_selfplay.sh
 # Settings, from the environment or edited here:
 #   RUN_DIR                      the training run (holds final_model.pt and config.yaml)
-#   GPUS_PER_NODE (8)            shards per node, one GPU each
+#   GPUS_PER_NODE (8)            shards, one GPU each
 #   WORKERS_PER_GPU              env workers per shard (default: the node's CPUs / GPUS_PER_NODE)
 #   MAP_DIR                      maps instead of the benchmark's; the benchmark reads only the folder's first num_maps sorted maps
 #   TOTAL_SCENARIOS, SCENARIO_LENGTH  instead of the benchmark's
@@ -50,14 +50,15 @@ echo "run $RUN_DIR  maps ${MAP_DIR:-benchmark default}  output dir ${EVAL_OUTPUT
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 
 if [ "$BUILD_EXT" = "1" ]; then
-    PATH="$PD/.venv/bin:$PATH" bash "$PD/scripts/slurm/build_ext_if_changed.sh" "$PD" || exit 1
+    bash "$PD/scripts/slurm/container_exec.sh" bash "$PD/scripts/slurm/build_ext_if_changed.sh" "$PD" || exit 1
 fi
-# one srun step per GPU, each with its share of the node's CPUs; PYTHONPATH: a script's sys.path lacks the checkout
+# PYTHONPATH: a script's sys.path lacks the checkout
 export PYTHONPATH=$PD${PYTHONPATH:+:$PYTHONPATH}
-.venv/bin/python scripts/parallel_eval.py selfplay \
+# one shard per GPU of the batch node: the image has no srun for parallel_eval.py's --num-nodes steps
+[ "${SLURM_JOB_NUM_NODES:-1}" -gt 1 ] && echo "note: $SLURM_JOB_NUM_NODES nodes allocated; the shards use the first node's $GPUS_PER_NODE GPUs only"
+bash "$PD/scripts/slurm/container_exec.sh" python scripts/parallel_eval.py selfplay \
     ${TOTAL_SCENARIOS:+--total-scenarios "$TOTAL_SCENARIOS"} \
-    --num-nodes "$SLURM_JOB_NUM_NODES" \
-    --shards-per-node "$GPUS_PER_NODE" \
+    --num-gpus "$GPUS_PER_NODE" \
     ${MAP_DIR:+env.map_dir="$MAP_DIR"} \
     vec.num_envs="$WORKERS_PER_GPU" \
     ${RENDER_FILTER:+eval.render_filter="$RENDER_FILTER"} \

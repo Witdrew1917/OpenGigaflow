@@ -1,12 +1,14 @@
 # Environment of the scripts/slurm jobs, sourced after the #SBATCH block by a job submitted from the checkout root:
 #   source scripts/slurm/job_env.sh || exit 1
-# Sets PD (this checkout) and SLURM_CPUS_PER_TASK (the node's CPUs: the jobs take whole nodes), raises the open-file limit
-# and defines numa_pin_for_gpu and pick_port_base.
+# Sets PD (this checkout), OGF_CONTAINER (the image the python steps run in, through scripts/slurm/container_exec.sh) and
+# SLURM_CPUS_PER_TASK (the node's CPUs: the jobs take whole nodes), raises the open-file limit and defines numa_pin_for_gpu
+# and pick_port_base.
 PD=${PD:-${SLURM_SUBMIT_DIR:-$PWD}}
 if [ ! -f "$PD/setup.py" ]; then
     echo "job_env.sh: $PD is not the OpenGigaFlow checkout; submit from the checkout root or set PD" >&2
     return 1 2>/dev/null || exit 1
 fi
+export OGF_CONTAINER=${OGF_CONTAINER:-/staging/agp/containers/opengigaflow_cuda12.2_261211.sif}
 export SLURM_CPUS_PER_TASK=${SLURM_CPUS_ON_NODE:-${SLURM_CPUS_PER_TASK:-$(nproc)}}
 # opengigaflow opens 4 pipe fds per env worker; a soft nofile limit of 1024 caps workers near 200 per rank
 ulimit -n "$(ulimit -Hn)" 2>/dev/null || echo "job_env.sh: could not raise the open-file limit (soft $(ulimit -Sn), hard $(ulimit -Hn))" >&2
