@@ -5,8 +5,7 @@
 # passes in. srun/sbatch/scontrol stay outside: the image has no SLURM, so wrap the command an srun step runs, not srun.
 [ -n "${PD:-}" ] || { echo "container_exec.sh: PD is unset; source scripts/slurm/job_env.sh first" >&2; exit 1; }
 [ -e "$OGF_CONTAINER" ] || { echo "container_exec.sh: no container image at OGF_CONTAINER=$OGF_CONTAINER" >&2; exit 1; }
-CONTAINER_RUNTIME=$(command -v apptainer || command -v singularity) || {
-    echo "container_exec.sh: neither apptainer nor singularity is on PATH" >&2
-    exit 1
-}
-exec "$CONTAINER_RUNTIME" exec --nv --bind "$PD${OGF_CONTAINER_BINDS:+,$OGF_CONTAINER_BINDS}" --pwd "$PWD" "$OGF_CONTAINER" "$@"
+command -v singularity > /dev/null || { echo "container_exec.sh: singularity is not on PATH" >&2; exit 1; }
+# some site configs skip the image's %environment, which is what puts the venv on PATH
+export SINGULARITYENV_PREPEND_PATH=/opt/opengigaflow-venv/bin
+exec singularity exec --nv --bind "$PD${OGF_CONTAINER_BINDS:+,$OGF_CONTAINER_BINDS}" --pwd "$PWD" "$OGF_CONTAINER" "$@"

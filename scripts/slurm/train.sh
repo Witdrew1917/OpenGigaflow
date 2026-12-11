@@ -1,14 +1,14 @@
 #!/bin/bash
-#SBATCH --job-name train_opengigaflow
+#SBATCH --job-name opengigaflow
 #SBATCH --nodes 1                        # GPUS_PER_NODE training ranks start on every node
 #SBATCH --ntasks-per-node 1              # one srun task per node, which starts torchrun
 #SBATCH --gres gpu:8
 #SBATCH --exclusive                      # whole nodes: the env workers use every CPU
-#SBATCH --mem=0
+#SBATCH --mem=800G
 #SBATCH --time 2-00:00
-#SBATCH --output experiments/logs/train_%j.out
-#SBATCH --error experiments/logs/train_%j.err
-##SBATCH --partition <partition>         # site-specific options: uncomment and set, or pass them to sbatch
+#SBATCH --output /workspaces/%u/logs/opengigaflow/%j.out
+#SBATCH --error /workspaces/%u/logs/opengigaflow/train_%j.err
+#SBATCH --partition zprodlow         # site-specific options: uncomment and set, or pass them to sbatch
 # Trains one run with torchrun on the nodes of the allocation, then evaluates its final model. Submit from the checkout root,
 # once experiments/logs exists; the arguments are Hydra overrides of opengigaflow/config/opengigaflow.yaml:
 #   RUN_NAME=<run> sbatch scripts/slurm/train.sh train.seed=1 wandb=True wandb_project=<project>
