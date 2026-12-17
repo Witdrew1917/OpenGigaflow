@@ -52,11 +52,10 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_TH
 if [ "$BUILD_EXT" = "1" ]; then
     bash "$PD/scripts/slurm/container_exec.sh" bash "$PD/scripts/slurm/build_ext_if_changed.sh" "$PD" || exit 1
 fi
-# PYTHONPATH: a script's sys.path lacks the checkout
-export PYTHONPATH=$PD${PYTHONPATH:+:$PYTHONPATH}
 # one shard per GPU of the batch node: the image has no srun for parallel_eval.py's --num-nodes steps
 [ "${SLURM_JOB_NUM_NODES:-1}" -gt 1 ] && echo "note: $SLURM_JOB_NUM_NODES nodes allocated; the shards use the first node's $GPUS_PER_NODE GPUs only"
-bash "$PD/scripts/slurm/container_exec.sh" python scripts/parallel_eval.py selfplay \
+bash "$PD/scripts/slurm/container_exec.sh" \
+    env PYTHONPATH="$PD${PYTHONPATH:+:$PYTHONPATH}" python "$PD/scripts/parallel_eval.py" selfplay \
     ${TOTAL_SCENARIOS:+--total-scenarios "$TOTAL_SCENARIOS"} \
     --num-gpus "$GPUS_PER_NODE" \
     ${MAP_DIR:+env.map_dir="$MAP_DIR"} \
