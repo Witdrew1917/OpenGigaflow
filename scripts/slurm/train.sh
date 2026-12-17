@@ -5,7 +5,7 @@
 #SBATCH --gres gpu:8
 #SBATCH --exclusive                      # whole nodes: the env workers use every CPU
 #SBATCH --mem=800G
-#SBATCH --time 2-00:00
+#SBATCH --time 4-00:00
 #SBATCH --output /workspaces/%u/logs/opengigaflow/%j.out
 #SBATCH --error /workspaces/%u/logs/opengigaflow/train_%j.err
 #SBATCH --partition zprodlow         # site-specific options: uncomment and set, or pass them to sbatch

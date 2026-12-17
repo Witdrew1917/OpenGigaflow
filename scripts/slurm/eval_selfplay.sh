@@ -1,14 +1,14 @@
 #!/bin/bash
-#SBATCH --job-name eval_selfplay
-#SBATCH --nodes 1                        # the shards run on one node's GPUs
-#SBATCH --ntasks-per-node 1
+#SBATCH --job-name opengigaflow
+#SBATCH --nodes 1                        # GPUS_PER_NODE training ranks start on every node
+#SBATCH --ntasks-per-node 1              # one srun task per node, which starts torchrun
 #SBATCH --gres gpu:8
 #SBATCH --exclusive                      # whole nodes: the env workers use every CPU
-#SBATCH --mem=0
-#SBATCH --time 12:00:00
-#SBATCH --output experiments/logs/eval_selfplay_%j.out
-#SBATCH --error experiments/logs/eval_selfplay_%j.err
-##SBATCH --partition <partition>         # site-specific options: uncomment and set, or pass them to sbatch
+#SBATCH --mem=800G
+#SBATCH --time 16:00:00
+#SBATCH --output /workspaces/%u/logs/opengigaflow/%j.out
+#SBATCH --error /workspaces/%u/logs/opengigaflow/eval_%j.err
+#SBATCH --partition zprodlow         # site-specific options: uncomment and set, or pass them to sbatch
 # Self-play benchmark of a run's final_model.pt, one shard per GPU of the node (scripts/parallel_eval.py, in OGF_CONTAINER); results go to
 # $RUN_DIR/eval (or $EVAL_OUTPUT_DIR_NAME). Submit from the checkout root, once experiments/logs exists:
 #   RUN_DIR=experiments/<run> sbatch scripts/slurm/eval_selfplay.sh
