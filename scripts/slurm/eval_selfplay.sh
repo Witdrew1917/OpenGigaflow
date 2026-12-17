@@ -1,16 +1,17 @@
 #!/bin/bash
-#SBATCH --job-name opengigaflow
-#SBATCH --nodes 1                        # GPUS_PER_NODE training ranks start on every node
-#SBATCH --ntasks-per-node 1              # one srun task per node, which starts torchrun
+#SBATCH --job-name eval_selfplay
+#SBATCH --nodes 1
+#SBATCH --ntasks-per-node 1
 #SBATCH --gres gpu:8
 #SBATCH --exclusive                      # whole nodes: the env workers use every CPU
 #SBATCH --mem=800G
 #SBATCH --time 16:00:00
-#SBATCH --output /workspaces/%u/logs/opengigaflow/%j.out
-#SBATCH --error /workspaces/%u/logs/opengigaflow/eval_%j.err
+#SBATCH --output experiments/logs/eval_selfplay_%j.out
+#SBATCH --error experiments/logs/eval_selfplay_%j.err
 #SBATCH --partition zprodlow         # site-specific options: uncomment and set, or pass them to sbatch
 # Self-play benchmark of a run's final_model.pt, one shard per GPU of the node (scripts/parallel_eval.py, in OGF_CONTAINER); results go to
 # $RUN_DIR/eval (or $EVAL_OUTPUT_DIR_NAME). Submit from the checkout root, once experiments/logs exists:
+#   mkdir -p experiments/logs
 #   RUN_DIR=experiments/<run> sbatch scripts/slurm/eval_selfplay.sh
 # Settings, from the environment or edited here:
 #   RUN_DIR                      the training run (holds final_model.pt and config.yaml)
@@ -36,9 +37,14 @@ BUILD_EXT=${BUILD_EXT:-1}
 
 source scripts/slurm/job_env.sh || exit 1
 
+# Singularity needs the same physical checkout path for its bind and working directory.
+cd -P -- "$PD" || exit 1
+export PD="$PWD"
+
 case "$RUN_DIR" in /*) ;; *) RUN_DIR=$PD/$RUN_DIR ;; esac
+[ -f "$RUN_DIR/final_model.pt" ] || { echo "missing checkpoint $RUN_DIR/final_model.pt (set RUN_DIR)" >&2; exit 1; }
+RUN_DIR=$(realpath -e -- "$RUN_DIR") || exit 1
 MODEL_PATH=$RUN_DIR/final_model.pt
-[ -f "$MODEL_PATH" ] || { echo "missing checkpoint $MODEL_PATH (set RUN_DIR)" >&2; exit 1; }
 [ -z "$MAP_DIR" ] || [ -d "$MAP_DIR" ] || { echo "missing map dir $MAP_DIR" >&2; exit 1; }
 WORKERS_PER_GPU=${WORKERS_PER_GPU:-$((SLURM_CPUS_PER_TASK / GPUS_PER_NODE))}
 
@@ -55,7 +61,7 @@ fi
 # one shard per GPU of the batch node: the image has no srun for parallel_eval.py's --num-nodes steps
 [ "${SLURM_JOB_NUM_NODES:-1}" -gt 1 ] && echo "note: $SLURM_JOB_NUM_NODES nodes allocated; the shards use the first node's $GPUS_PER_NODE GPUs only"
 bash "$PD/scripts/slurm/container_exec.sh" \
-    env PYTHONPATH="$PD${PYTHONPATH:+:$PYTHONPATH}" python "$PD/scripts/parallel_eval.py" selfplay \
+    env PYTHONPATH="$PD${PYTHONPATH:+:$PYTHONPATH}" python -u "$PD/scripts/parallel_eval.py" selfplay \
     ${TOTAL_SCENARIOS:+--total-scenarios "$TOTAL_SCENARIOS"} \
     --num-gpus "$GPUS_PER_NODE" \
     ${MAP_DIR:+env.map_dir="$MAP_DIR"} \
